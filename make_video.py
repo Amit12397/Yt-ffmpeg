@@ -11,15 +11,15 @@ WORK.mkdir(exist_ok=True)
 OUT.mkdir(exist_ok=True)
 
 SEARCH_QUERY = os.environ.get("SEARCH_QUERY", "Aquaman obtains the trident scene").strip()
-TARGET_SECONDS = int(os.environ.get("TARGET_SECONDS", "65"))
+TARGET_SECONDS = int(os.environ.get("TARGET_SECONDS", "55"))
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
 YT_COOKIES = os.environ.get("YT_COOKIES", "").strip()
 MUSIC_QUERY = os.environ.get(
     "MUSIC_QUERY",
     "dark epic cinematic phonk edit music no copyright",
 ).strip()
-
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b").strip()
+CHANNEL_HANDLE = os.environ.get("CHANNEL_HANDLE", "").strip()
 
 COOKIE_FILE = WORK / "cookies.txt"
 if YT_COOKIES:
@@ -44,35 +44,35 @@ def ytdlp_base():
 
 
 def search_youtube_clip(query):
-    """Pick the best high-engagement movie clip between 1.5 and 12 minutes."""
+    """Find the highest-view clean HD movie clip (avoid reactions/reviews/edits)."""
     cmd = ytdlp_base() + [
-        f"ytsearch8:{query} scene HD",
+        f"ytsearch10:{query} official scene HD",
         "--dump-json",
         "--flat-playlist",
     ]
     out = run(cmd)
     candidates = []
+    banned = ("reaction", "review", "explained", "breakdown", "shorts", "tiktok", "edit")
     for line in out.strip().splitlines():
         try:
             data = json.loads(line)
             dur = data.get("duration") or 0
             title = (data.get("title") or "").lower()
-            if 90 <= dur <= 720 and "reaction" not in title and "review" not in title:
+            if 90 <= dur <= 720 and not any(b in title for b in banned):
                 candidates.append(data)
         except Exception:
             continue
     if not candidates:
         first = json.loads(out.strip().splitlines()[0])
         return first["url"] if str(first.get("url", "")).startswith("http") else f"https://www.youtube.com/watch?v={first['id']}"
-    # Prefer higher view count among good matches
     candidates.sort(key=lambda x: x.get("view_count") or 0, reverse=True)
     vid = candidates[0]
-    print(f"Chosen source: {vid.get('title')} ({vid.get('view_count')} views)")
+    print(f"Chosen HD source: {vid.get('title')} ({vid.get('view_count')} views)")
     return f"https://www.youtube.com/watch?v={vid['id']}"
 
 
 def download_video_and_subs(url):
-    """Download video (max 1080p) and English subtitles."""
+    """Download highest available 1080p clip + English subtitles."""
     out_tmpl = str(WORK / "source.%(ext)s")
     cmd = ytdlp_base() + [
         "-f", "bv*[height<=1080]+ba/b[height<=1080]/best",
@@ -93,7 +93,7 @@ def download_video_and_subs(url):
 
 
 def download_trending_music():
-    """Use assets/bg_music.mp3 if provided, else auto-fetch a no-copyright edit track."""
+    """Use custom assets/bg_music.mp3 or auto-fetch a dark epic/phonk edit beat."""
     local_music = Path("assets/bg_music.mp3")
     if local_music.exists():
         print("Using custom assets/bg_music.mp3")
@@ -105,20 +105,15 @@ def download_trending_music():
             f"ytsearch5:{MUSIC_QUERY}",
             "-f", "ba/b",
             "--extract-audio", "--audio-format", "mp3",
-            "--audio-quality", "128K",
+            "--audio-quality", "192K",
             "--match-filter", "duration >= 45 & duration <= 300",
             "--max-downloads", "1",
             "-o", str(WORK / "bg_music.%(ext)s"),
         ]
         run(cmd)
-        if out_audio.exists():
-            return out_audio
     except Exception as e:
-        print("Auto music fetch skipped:", e)
-    # yt-dlp --max-downloads 1 exits cleanly when file exists
-    if out_audio.exists():
-        return out_audio
-    return None
+        print("yt-dlp music exit note:", e)
+    return out_audio if out_audio.exists() else None
 
 
 def parse_subs_compact(raw):
@@ -135,7 +130,7 @@ def parse_subs_compact(raw):
         clean = re.sub(r"<[^>]+>", "", line).strip()
         if clean and (not out or clean not in out[-1]):
             out.append(f"[{cur_ts}] {clean}")
-    return "\n".join(out[:280])
+    return "\n".join(out[:320])
 
 
 def get_duration(path):
@@ -159,37 +154,40 @@ def ts_to_sec(ts):
 
 
 def pick_viral_clips_with_groq(sub_text, total_dur):
-    """Select a jaw-dropping cold-open hook + punchy high-retention story arc."""
+    """High-retention rapid-cut storyboard with cold-open hook + tight story beats."""
     if not GROQ_API_KEY:
         raise RuntimeError("Missing GROQ_API_KEY secret!")
 
-    prompt = f"""You are a top viral movie-edit director (style: @seth.movie8, fast-paced cinematic YouTube Shorts).
+    prompt = f"""You are a viral YouTube Shorts movie editor whose edits regularly hit 10M+ views (style: @seth.movie8, crisp cinema pacing, zero dead air).
 Topic: {SEARCH_QUERY}
 Source duration: {int(total_dur)} seconds.
-Target final edit length: {TARGET_SECONDS} seconds (tight, zero boring pauses!).
+Target final edit length: {TARGET_SECONDS} seconds (tight, addictive, high retention).
 
 Transcript:
-{sub_text[:12000] if sub_text else "No transcript available. Pick 5-7 high-energy, evenly spaced segments."}
+{sub_text[:13000] if sub_text else "No transcript available. Pick 7-9 punchy segments evenly spaced across the scene."}
 
-Return ONLY valid JSON with this exact schema:
+Return ONLY valid JSON:
 {{
-  "hook_text": "SHORT 3-5 WORD VIRAL HOOK IN CAPS",
-  "title": "Catchy POV title under 75 chars #movie #edit #film #shorts",
+  "top_badge": "SHORT MOVIE NAME OR 2-3 WORD TITLE",
+  "hook_text": "3-5 WORD SHOCKING HOOK IN CAPS",
+  "title": "Viral POV title under 70 chars #movie #edit #film #shorts",
   "description": "2-line engaging hook + Fair Use Disclaimer under Section 107 of the Copyright Act 1976.",
-  "tags": ["movie", "edit", "film", "shorts", "movieedit", "cinema"],
+  "tags": ["movie", "edit", "film", "shorts", "movieedit", "cinema", "viral"],
   "clips": [
-    {{"start": "00:01:40", "end": "00:01:45", "role": "hook"}},
-    {{"start": "00:00:12", "end": "00:00:24", "role": "buildup"}},
-    {{"start": "00:00:45", "end": "00:00:58", "role": "tension"}},
-    {{"start": "00:01:38", "end": "00:01:58", "role": "climax"}}
+    {{"start": "00:01:40", "end": "00:01:44", "role": "hook"}},
+    {{"start": "00:00:08", "end": "00:00:15", "role": "buildup"}},
+    {{"start": "00:00:26", "end": "00:00:34", "role": "tension"}},
+    {{"start": "00:00:52", "end": "00:01:01", "role": "escalation"}},
+    {{"start": "00:01:18", "end": "00:01:28", "role": "turn"}},
+    {{"start": "00:01:39", "end": "00:01:55", "role": "climax"}}
   ]
 }}
-Editing rules:
-- Clip 1 MUST be a 3-6 second "hook" (the single most shocking/badass/iconic moment or line).
-- Following clips should be 5-15 seconds each, building fast toward a satisfying "climax" — cut ALL slow filler!
-- Total duration of all clips combined should be roughly {TARGET_SECONDS} seconds (min 40s, max 110s).
-- Every timestamp must be strictly within 0 to {int(total_dur)} seconds.
-- Output pure JSON only, no markdown fences."""
+Strict pacing rules:
+- Clip 1 MUST be a 3-4 second cold-open "hook" (the single most badass/shocking moment).
+- Create 6 to 9 tight cuts (each 4 to 11 seconds max — NEVER drag a slow shot!).
+- Zero overlapping timestamps, strictly inside 0 to {int(total_dur)} seconds.
+- Total duration combined: around {TARGET_SECONDS} seconds (between 40s and 85s).
+- Output pure JSON only."""
 
     resp = requests.post(
         "https://api.groq.com/openai/v1/chat/completions",
@@ -206,8 +204,8 @@ Editing rules:
     return json.loads(resp.json()["choices"][0]["message"]["content"])
 
 
-def cut_and_concat(video_path, clips, total_dur):
-    """Cut each viral moment with crisp quick audio/video micro-fades for smooth transitions."""
+def cut_with_motion_and_flash(video_path, clips, total_dur):
+    """Apply subtle alternating zoom-motion + micro white-flash hit on each cut + tight audio."""
     seg_files = []
     for i, c in enumerate(clips):
         start = max(0.0, ts_to_sec(c["start"]))
@@ -215,17 +213,44 @@ def cut_and_concat(video_path, clips, total_dur):
         dur = end - start
         if dur < 1.8:
             continue
+
         seg = WORK / f"seg_{i:02d}.mp4"
-        fade_out_st = max(0.0, dur - 0.14)
+        # Subtle white flash pop on cut start (like After Effects movie edits)
+        # Alternate slightly tighter crop on odd cuts for dynamic multi-cam energy
+        if i == 0:
+            # Cold open hook: punchier brightness pop
+            vf = (
+                "scale=1920:-2,crop=1920:1080:(iw-1920)/2:(ih-1080)/2,"
+                "eq=brightness='if(lt(t,0.12),0.22*(1-t/0.12),0)':eval=frame"
+            )
+        elif i % 2 == 1:
+            # Slight dynamic zoom-in framing (1.10x) + micro flash on cut
+            vf = (
+                "scale=2112:-2,crop=1920:1080:(iw-1920)/2:(ih-1080)/2,"
+                "eq=brightness='if(lt(t,0.08),0.16*(1-t/0.08),0)':eval=frame"
+            )
+        else:
+            # Slight wide-to-tight punch-out contrast + micro flash
+            vf = (
+                "scale=1980:-2,crop=1920:1080:(iw-1920)/2:(ih-1080)/2,"
+                "eq=brightness='if(lt(t,0.08),0.14*(1-t/0.08),0)':eval=frame"
+            )
+
+        fade_out_st = max(0.0, dur - 0.08)
+        af = (
+            "highpass=f=85,acompressor=threshold=-18dB:ratio=3:attack=5:release=60,"
+            f"afade=t=in:st=0:d=0.04,afade=t=out:st={fade_out_st:.2f}:d=0.07"
+        )
         run([
             "ffmpeg", "-y",
             "-ss", f"{start:.2f}",
             "-to", f"{end:.2f}",
             "-i", str(video_path),
-            "-vf", f"fade=t=in:st=0:d=0.12,fade=t=out:st={fade_out_st:.2f}:d=0.14",
-            "-af", f"afade=t=in:st=0:d=0.06,afade=t=out:st={fade_out_st:.2f}:d=0.12",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-            "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
+            "-vf", vf,
+            "-af", af,
+            "-r", "30",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
             str(seg),
         ])
         seg_files.append(seg)
@@ -235,8 +260,9 @@ def cut_and_concat(video_path, clips, total_dur):
         run([
             "ffmpeg", "-y", "-ss", "0", "-t", str(min(TARGET_SECONDS, int(total_dur))),
             "-i", str(video_path),
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-            "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
+            "-r", "30",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
             str(seg),
         ])
         seg_files = [seg]
@@ -254,8 +280,8 @@ def cut_and_concat(video_path, clips, total_dur):
     return joined
 
 
-def generate_pro_ass_subtitles(video_path, hook_text=""):
-    """Word-level pop-up karaoke subtitles + top viral hook banner."""
+def generate_pro_ass_subtitles(video_path, hook_text="", top_badge=""):
+    """Word-level kinetic pop-up captions + hook headline + clean top badge + optional handle."""
     audio_mp3 = WORK / "audio.mp3"
     run([
         "ffmpeg", "-y", "-i", str(video_path),
@@ -277,6 +303,7 @@ def generate_pro_ass_subtitles(video_path, hook_text=""):
         )
     resp.raise_for_status()
     words = resp.json().get("words") or []
+    vid_dur = get_duration(video_path)
 
     def fmt_ass_time(sec):
         h = int(sec // 3600)
@@ -292,67 +319,77 @@ PlayResY: 1920
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,76,&H00FFFFFF,&H0000FFFF,&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,6,3,2,60,60,420,1
-Style: Hook,DejaVu Sans,58,&H0000FFFF,&H00FFFFFF,&H00000000,&HB0000000,-1,0,0,0,100,100,1,0,3,8,0,8,70,70,220,1
+Style: Default,DejaVu Sans,82,&H00FFFFFF,&H0000FFFF,&H00000000,&H90000000,-1,0,0,0,100,100,2,0,1,7,4,2,55,55,440,1
+Style: Hook,DejaVu Sans,62,&H0000E5FF,&H00FFFFFF,&H00000000,&HC8000000,-1,0,0,0,100,100,2,0,3,10,0,8,65,65,240,1
+Style: Badge,DejaVu Sans,34,&H00E8E8E8,&H00FFFFFF,&H00000000,&H90000000,-1,0,0,0,100,100,3,0,1,3,2,8,40,40,120,1
+Style: Watermark,DejaVu Sans,30,&H60FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,1,0,1,2,1,2,40,40,120,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     events = []
+    if top_badge:
+        cb = top_badge.upper().replace("{", "").replace("}", "")[:34]
+        events.append(f"Dialogue: 1,0:00:00.00,{fmt_ass_time(vid_dur)},Badge,,0,0,0,,{cb}")
+
+    if CHANNEL_HANDLE:
+        ch = CHANNEL_HANDLE.replace("{", "").replace("}", "")[:30]
+        events.append(f"Dialogue: 1,0:00:00.00,{fmt_ass_time(vid_dur)},Watermark,,0,0,0,,{ch}")
+
     if hook_text:
-        clean_hook = hook_text.upper().replace("{", "").replace("}", "")[:42]
+        clean_hook = hook_text.upper().replace("{", "").replace("}", "")[:40]
         events.append(
-            f"Dialogue: 1,0:00:00.00,0:00:03.60,Hook,,0,0,0,,{{\\fad(150,350)}}{clean_hook}"
+            f"Dialogue: 2,0:00:00.00,0:00:03.20,Hook,,0,0,0,,{{\\fscx108\\fscy108\\t(0,120,\\fscx100\\fscy100)\\fad(80,280)}}{clean_hook}"
         )
 
-    # 2-word punchy pop-up chunks with yellow active-word emphasis
+    # Kinetic 2-word pop-up captions with electric-yellow keyword highlight
     chunk_size = 2
     for i in range(0, len(words), chunk_size):
         chunk = words[i:i + chunk_size]
         for j in range(len(chunk)):
             w_start = chunk[j]["start"]
-            w_end = chunk[j + 1]["start"] if j + 1 < len(chunk) else max(chunk[j]["end"], w_start + 0.25)
+            w_end = chunk[j + 1]["start"] if j + 1 < len(chunk) else max(chunk[j]["end"], w_start + 0.22)
             parts = []
             for k, w in enumerate(chunk):
                 wt = w["word"].strip().upper().replace("{", "").replace("}", "")
                 if k == j:
-                    # Highlight current word in electric yellow
-                    parts.append(f"{{\\c&H0000FFFF&}}{wt}{{\\c&H00FFFFFF&}}")
+                    parts.append(f"{{\\c&H0000E5FF&\\fscx116\\fscy116\\t(0,90,\\fscx104\\fscy104)}}{wt}{{\\c&H00FFFFFF&\\fscx100\\fscy100}}")
                 else:
                     parts.append(wt)
-            pop = r"{\fscx114\fscy114\t(0,85,\fscx100\fscy100)}"
-            line = pop + " ".join(parts)
-            events.append(f"Dialogue: 0,{fmt_ass_time(w_start)},{fmt_ass_time(w_end)},Default,,0,0,0,,{line}")
+            events.append(f"Dialogue: 0,{fmt_ass_time(w_start)},{fmt_ass_time(w_end)},Default,,0,0,0,,{' '.join(parts)}")
 
     ass_path = WORK / "subs.ass"
     ass_path.write_text(header + "\n".join(events), encoding="utf-8")
     return ass_path
 
 
-def render_cinematic_short(joined_path, ass_path, music_path):
-    """Pro 9:16 cinema look: larger center frame + teal/orange color grade + sharpen + vignette + loudnorm + BG beat."""
+def render_ultimate_short(joined_path, ass_path, music_path):
+    """Full-impact 9:16 cinema grade + CAS sharpening + vignette + glowing progress bar + mastered audio."""
     final_path = OUT / "final_short.mp4"
-    dur = get_duration(joined_path)
+    dur = max(1.0, get_duration(joined_path))
     ass_escaped = str(ass_path.resolve()).replace(":", "\\:")
 
-    # Slightly larger foreground (zoomed to ~1280px wide then cropped to 1080px for bold Shorts look)
+    # Taller cinema frame (fills much more of phone screen!) over dark blurred ambiance
+    # + CAS sharpening + cinematic teal-orange grade + subtle vignette + animated yellow retention bar
     vf = (
         "[0:v]split=2[bg][fg];"
         "[bg]scale=1080:1920:force_original_aspect_ratio=increase,"
-        "crop=1080:1920,boxblur=28:6,eq=brightness=-0.18:saturation=0.9[bg_out];"
-        "[fg]scale=1280:-2,crop=1080:min(ih\\,1150):(iw-1080)/2:(ih-min(ih\\,1150))/2,"
-        "eq=contrast=1.14:saturation=1.22:brightness=-0.02,"
-        "colorbalance=rs=-0.03:gs=-0.01:bs=0.04:rh=0.04:gh=0.01:bh=-0.02,"
-        "unsharp=5:5:0.85,vignette=PI/6[fg_out];"
-        f"[bg_out][fg_out]overlay=(W-w)/2:(H-h)/2-40,subtitles='{ass_escaped}'[v]"
+        "crop=1080:1920,boxblur=32:8,eq=brightness=-0.26:saturation=0.85[bg_out];"
+        "[fg]scale=-2:1180,crop=1080:1180:(iw-1080)/2:0,"
+        "eq=contrast=1.18:saturation=1.28:brightness=-0.02,"
+        "colorbalance=rs=-0.04:gs=-0.01:bs=0.06:rh=0.05:gh=0.02:bh=-0.03,"
+        "cas=0.55,vignette=PI/5[fg_out];"
+        f"[bg_out][fg_out]overlay=0:340[base];"
+        f"color=c=#FFE500:s=1080x12:r=30:d={dur:.2f}[bar];"
+        f"[base][bar]overlay=x='-w+w*t/{dur:.2f}':y=1908:shortest=1,subtitles='{ass_escaped}'[v]"
     )
 
-    fade_out_st = max(0.0, dur - 1.8)
+    fade_out_st = max(0.0, dur - 1.6)
     if music_path and Path(music_path).exists():
         af = (
-            f"[0:a]volume=1.05[a0];"
-            f"[1:a]volume=0.19,afade=t=in:st=0:d=0.8,afade=t=out:st={fade_out_st:.2f}:d=1.8[a1];"
-            f"[a0][a1]amix=inputs=2:duration=first:dropout_transition=2,loudnorm=I=-14:TP=-1.5:LRA=11[a]"
+            f"[0:a]volume=1.10[a0];"
+            f"[1:a]volume=0.22,lowshelf=g=4:f=110,afade=t=in:st=0:d=0.6,afade=t=out:st={fade_out_st:.2f}:d=1.6[a1];"
+            f"[a0][a1]amix=inputs=2:duration=first:dropout_transition=2,loudnorm=I=-13.5:TP=-1.0:LRA=9[a]"
         )
         cmd = [
             "ffmpeg", "-y",
@@ -360,7 +397,8 @@ def render_cinematic_short(joined_path, ass_path, music_path):
             "-stream_loop", "-1", "-i", str(music_path),
             "-filter_complex", f"{vf};{af}",
             "-map", "[v]", "-map", "[a]",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart",
             "-c:a", "aac", "-b:a", "192k",
             "-shortest", str(final_path),
         ]
@@ -368,9 +406,10 @@ def render_cinematic_short(joined_path, ass_path, music_path):
         cmd = [
             "ffmpeg", "-y",
             "-i", str(joined_path),
-            "-filter_complex", f"{vf};[0:a]loudnorm=I=-14:TP=-1.5:LRA=11[a]",
+            "-filter_complex", f"{vf};[0:a]loudnorm=I=-13.5:TP=-1.0:LRA=9[a]",
             "-map", "[v]", "-map", "[a]",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart",
             "-c:a", "aac", "-b:a", "192k",
             str(final_path),
         ]
@@ -434,7 +473,7 @@ def notify_telegram(text):
 
 
 def main():
-    print(f"Searching YouTube for: {SEARCH_QUERY}")
+    print(f"Searching HD clip for: {SEARCH_QUERY}")
     url = search_youtube_clip(SEARCH_QUERY)
     print("Picked URL:", url)
 
@@ -446,15 +485,19 @@ def main():
     print("Music track:", music_path)
 
     meta = pick_viral_clips_with_groq(sub_text, total_dur)
-    print("Viral plan:", json.dumps(meta, indent=2))
+    print("Viral storyboard:", json.dumps(meta, indent=2))
 
-    joined_path = cut_and_concat(video_path, meta.get("clips", []), total_dur)
-    ass_path = generate_pro_ass_subtitles(joined_path, meta.get("hook_text", ""))
-    final_path = render_cinematic_short(joined_path, ass_path, music_path)
-    print("Final PRO short ready:", final_path)
+    joined_path = cut_with_motion_and_flash(video_path, meta.get("clips", []), total_dur)
+    ass_path = generate_pro_ass_subtitles(
+        joined_path,
+        hook_text=meta.get("hook_text", ""),
+        top_badge=meta.get("top_badge", ""),
+    )
+    final_path = render_ultimate_short(joined_path, ass_path, music_path)
+    print("Final ULTRA short ready:", final_path)
 
     yt_link = upload_to_youtube(final_path, meta)
-    msg = f"PRO Edit Ready!\nTitle: {meta['title']}"
+    msg = f"ULTRA Edit Ready!\nTitle: {meta['title']}"
     if yt_link:
         msg += f"\nYouTube (Private): {yt_link}"
     else:
