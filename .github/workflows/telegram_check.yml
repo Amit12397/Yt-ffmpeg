@@ -1,0 +1,65 @@
+name: Telegram Message Trigger
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+jobs:
+  check_telegram:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check latest Telegram command and trigger video
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        run: |
+          python3 - << 'EOF'
+          import os, requests
+
+          bot = os.environ["TELEGRAM_BOT_TOKEN"]
+          allowed = os.environ["TELEGRAM_CHAT_ID"]
+          gh_token = os.environ["GH_TOKEN"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+
+          r = requests.get(f"https://api.telegram.org/bot{bot}/getUpdates", timeout=15).json()
+          updates = r.get("result", [])
+          if not updates:
+              print("No new messages.")
+              exit(0)
+
+          last_id = updates[-1]["update_id"]
+          for u in reversed(updates):
+              msg = u.get("message", {})
+              if str(msg.get("chat", {}).get("id", "")) != allowed:
+                  continue
+              text = (msg.get("text") or "").strip()
+              if not text or text.startswith("/"):
+                  continue
+              parts = text.split("|")
+              query = parts[0].strip()
+              secs = (parts[1] if len(parts) > 1 else "55").strip()
+              requests.post(
+                  f"https://api.github.com/repos/{repo}/dispatches",
+                  headers={
+                      "Authorization": f"Bearer {gh_token}",
+                      "Accept": "application/vnd.github+json",
+                  },
+                  json={
+                      "event_type": "generate_video",
+                      "client_payload": {"query": query, "target_seconds": secs},
+                  },
+                  timeout=15,
+              )
+              requests.post(
+                  f"https://api.telegram.org/bot{bot}/sendMessage",
+                  json={"chat_id": allowed, "text": f"Start korchi: {query} (~{secs}s)"},
+                  timeout=15,
+              )
+              print("Triggered:", query)
+              break
+
+          # Mark messages as read so they don't re-trigger
+          requests.get(f"https://api.telegram.org/bot{bot}/getUpdates?offset={last_id + 1}", timeout=15)
+          EOF
