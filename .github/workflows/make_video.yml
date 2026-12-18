@@ -34,10 +34,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core
 
+            - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
       - name: Install Python dependencies
         run: |
           pip install --upgrade pip
           pip install -r requirements.txt
+          pip install -U "yt-dlp[default]" yt-dlp-ejs
+
 
       - name: Run video automation script
         env:
