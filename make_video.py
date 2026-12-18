@@ -67,7 +67,7 @@ def download_video_and_subs(url):
     """Download video (max 1080p mp4) and English auto/manual subtitles."""
     out_tmpl = str(WORK / "source.%(ext)s")
     cmd = ytdlp_base() + [
-        "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b",
+        "-f", "bv*[height<=1080]+ba/b[height<=1080]/best",
         "--merge-output-format", "mp4",
         "--write-subs", "--write-auto-subs",
         "--sub-lang", "en",
