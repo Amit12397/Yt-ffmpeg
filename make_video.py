@@ -43,6 +43,31 @@ def ytdlp_base():
     return cmd
 
 
+def ensure_viral_font():
+    """Auto-load Montserrat font for pro viral Shorts subtitles (fallback: DejaVu Sans)."""
+    fonts_dir = Path.home() / ".local/share/fonts"
+    fonts_dir.mkdir(parents=True, exist_ok=True)
+    font_path = fonts_dir / "Montserrat-ExtraBold.ttf"
+    if not font_path.exists():
+        urls = [
+            "https://github.com/google/fonts/raw/main/ofl/montserrat/Montserrat%5Bwght%5D.ttf",
+            "https://github.com/JulietaUla/Montserrat/raw/master/fonts/ttf/Montserrat-ExtraBold.ttf",
+        ]
+        for u in urls:
+            try:
+                r = requests.get(u, timeout=20)
+                if r.status_code == 200 and len(r.content) > 40000:
+                    font_path.write_bytes(r.content)
+                    subprocess.run(["fc-cache", "-f"], capture_output=True)
+                    print("Loaded pro font: Montserrat")
+                    return "Montserrat"
+            except Exception as e:
+                print("Font fetch fallback:", e)
+    else:
+        return "Montserrat"
+    return "DejaVu Sans"
+
+
 def search_youtube_clip(query):
     """Find the highest-view clean HD movie clip (avoid reactions/reviews/edits)."""
     cmd = ytdlp_base() + [
@@ -52,7 +77,7 @@ def search_youtube_clip(query):
     ]
     out = run(cmd)
     candidates = []
-    banned = ("reaction", "review", "explained", "breakdown", "shorts", "tiktok", "edit")
+    banned = ("reaction", "review", "explained", "breakdown", "shorts", "tiktok", "edit", "parody")
     for line in out.strip().splitlines():
         try:
             data = json.loads(line)
@@ -170,6 +195,8 @@ Return ONLY valid JSON:
 {{
   "top_badge": "SHORT MOVIE NAME OR 2-3 WORD TITLE",
   "hook_text": "3-5 WORD SHOCKING HOOK IN CAPS",
+  "cta_text": "FOLLOW FOR MORE",
+  "pinned_comment": "A short engaging question that sparks comments",
   "title": "Viral POV title under 70 chars #movie #edit #film #shorts",
   "description": "2-line engaging hook + Fair Use Disclaimer under Section 107 of the Copyright Act 1976.",
   "tags": ["movie", "edit", "film", "shorts", "movieedit", "cinema", "viral"],
@@ -205,7 +232,7 @@ Strict pacing rules:
 
 
 def cut_with_motion_and_flash(video_path, clips, total_dur):
-    """Apply subtle alternating zoom-motion + micro white-flash hit on each cut + tight audio."""
+    """Apply subtle alternating zoom-motion + micro white-flash hit on each cut + face-safe crop."""
     seg_files = []
     for i, c in enumerate(clips):
         start = max(0.0, ts_to_sec(c["start"]))
@@ -215,24 +242,19 @@ def cut_with_motion_and_flash(video_path, clips, total_dur):
             continue
 
         seg = WORK / f"seg_{i:02d}.mp4"
-        # Subtle white flash pop on cut start (like After Effects movie edits)
-        # Alternate slightly tighter crop on odd cuts for dynamic multi-cam energy
         if i == 0:
-            # Cold open hook: punchier brightness pop
             vf = (
-                "scale=1920:-2,crop=1920:1080:(iw-1920)/2:(ih-1080)/2,"
-                "eq=brightness='if(lt(t,0.12),0.22*(1-t/0.12),0)':eval=frame"
+                "scale=1980:-2,crop=1920:1080:(iw-1920)/2:(ih-1080)*0.30,"
+                "eq=brightness='if(lt(t,0.12),0.24*(1-t/0.12),0)':eval=frame"
             )
         elif i % 2 == 1:
-            # Slight dynamic zoom-in framing (1.10x) + micro flash on cut
             vf = (
-                "scale=2112:-2,crop=1920:1080:(iw-1920)/2:(ih-1080)/2,"
+                "scale=2140:-2,crop=1920:1080:(iw-1920)/2:(ih-1080)*0.28,"
                 "eq=brightness='if(lt(t,0.08),0.16*(1-t/0.08),0)':eval=frame"
             )
         else:
-            # Slight wide-to-tight punch-out contrast + micro flash
             vf = (
-                "scale=1980:-2,crop=1920:1080:(iw-1920)/2:(ih-1080)/2,"
+                "scale=1960:-2,crop=1920:1080:(iw-1920)/2:(ih-1080)*0.30,"
                 "eq=brightness='if(lt(t,0.08),0.14*(1-t/0.08),0)':eval=frame"
             )
 
@@ -249,7 +271,7 @@ def cut_with_motion_and_flash(video_path, clips, total_dur):
             "-vf", vf,
             "-af", af,
             "-r", "30",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
             "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
             str(seg),
         ])
@@ -261,7 +283,7 @@ def cut_with_motion_and_flash(video_path, clips, total_dur):
             "ffmpeg", "-y", "-ss", "0", "-t", str(min(TARGET_SECONDS, int(total_dur))),
             "-i", str(video_path),
             "-r", "30",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
             "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
             str(seg),
         ])
@@ -280,8 +302,8 @@ def cut_with_motion_and_flash(video_path, clips, total_dur):
     return joined
 
 
-def generate_pro_ass_subtitles(video_path, hook_text="", top_badge=""):
-    """Word-level kinetic pop-up captions + hook headline + clean top badge + optional handle."""
+def generate_pro_ass_subtitles(video_path, font_name, hook_text="", top_badge="", cta_text=""):
+    """Word-level kinetic pop-up captions + hook headline + clean top badge + CTA."""
     audio_mp3 = WORK / "audio.mp3"
     run([
         "ffmpeg", "-y", "-i", str(video_path),
@@ -312,17 +334,18 @@ def generate_pro_ass_subtitles(video_path, hook_text="", top_badge=""):
         cs = min(99, int(round((sec - int(sec)) * 100)))
         return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
-    header = """[Script Info]
+    header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
 PlayResY: 1920
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,82,&H00FFFFFF,&H0000FFFF,&H00000000,&H90000000,-1,0,0,0,100,100,2,0,1,7,4,2,55,55,440,1
-Style: Hook,DejaVu Sans,62,&H0000E5FF,&H00FFFFFF,&H00000000,&HC8000000,-1,0,0,0,100,100,2,0,3,10,0,8,65,65,240,1
-Style: Badge,DejaVu Sans,34,&H00E8E8E8,&H00FFFFFF,&H00000000,&H90000000,-1,0,0,0,100,100,3,0,1,3,2,8,40,40,120,1
-Style: Watermark,DejaVu Sans,30,&H60FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,1,0,1,2,1,2,40,40,120,1
+Style: Default,{font_name},84,&H00FFFFFF,&H0000FFFF,&H00000000,&H95000000,-1,0,0,0,100,100,2,0,1,7,4,2,55,55,440,1
+Style: Hook,{font_name},62,&H0000E5FF,&H00FFFFFF,&H00000000,&HD0000000,-1,0,0,0,100,100,2,0,3,11,0,8,65,65,235,1
+Style: Badge,{font_name},34,&H00F0F0F0,&H00FFFFFF,&H00000000,&H90000000,-1,0,0,0,100,100,3,0,1,3,2,8,40,40,120,1
+Style: CTA,{font_name},50,&H0000E5FF,&H00FFFFFF,&H00000000,&HC0000000,-1,0,0,0,100,100,2,0,3,8,0,2,60,60,220,1
+Style: Watermark,{font_name},30,&H65FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,1,0,1,2,1,2,40,40,120,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -342,7 +365,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             f"Dialogue: 2,0:00:00.00,0:00:03.20,Hook,,0,0,0,,{{\\fscx108\\fscy108\\t(0,120,\\fscx100\\fscy100)\\fad(80,280)}}{clean_hook}"
         )
 
-    # Kinetic 2-word pop-up captions with electric-yellow keyword highlight
+    if cta_text and vid_dur > 6:
+        cc = cta_text.upper().replace("{", "").replace("}", "")[:34]
+        events.append(
+            f"Dialogue: 2,{fmt_ass_time(vid_dur - 2.6)},{fmt_ass_time(vid_dur)},CTA,,0,0,0,,{{\\fad(180,120)}}{cc}"
+        )
+
     chunk_size = 2
     for i in range(0, len(words), chunk_size):
         chunk = words[i:i + chunk_size]
@@ -353,7 +381,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             for k, w in enumerate(chunk):
                 wt = w["word"].strip().upper().replace("{", "").replace("}", "")
                 if k == j:
-                    parts.append(f"{{\\c&H0000E5FF&\\fscx116\\fscy116\\t(0,90,\\fscx104\\fscy104)}}{wt}{{\\c&H00FFFFFF&\\fscx100\\fscy100}}")
+                    parts.append(f"{{\\c&H0000E5FF&\\fscx118\\fscy118\\t(0,90,\\fscx104\\fscy104)}}{wt}{{\\c&H00FFFFFF&\\fscx100\\fscy100}}")
                 else:
                     parts.append(wt)
             events.append(f"Dialogue: 0,{fmt_ass_time(w_start)},{fmt_ass_time(w_end)},Default,,0,0,0,,{' '.join(parts)}")
@@ -364,22 +392,20 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 
 def render_ultimate_short(joined_path, ass_path, music_path):
-    """Full-impact 9:16 cinema grade + CAS sharpening + vignette + glowing progress bar + mastered audio."""
+    """Full-impact 9:16 cinema grade + CAS sharpening + vignette + progress bar + mastered audio."""
     final_path = OUT / "final_short.mp4"
     dur = max(1.0, get_duration(joined_path))
     ass_escaped = str(ass_path.resolve()).replace(":", "\\:")
 
-    # Taller cinema frame (fills much more of phone screen!) over dark blurred ambiance
-    # + CAS sharpening + cinematic teal-orange grade + subtle vignette + animated yellow retention bar
     vf = (
         "[0:v]split=2[bg][fg];"
         "[bg]scale=1080:1920:force_original_aspect_ratio=increase,"
-        "crop=1080:1920,boxblur=32:8,eq=brightness=-0.26:saturation=0.85[bg_out];"
-        "[fg]scale=-2:1180,crop=1080:1180:(iw-1080)/2:0,"
+        "crop=1080:1920,boxblur=32:8,eq=brightness=-0.27:saturation=0.85[bg_out];"
+        "[fg]scale=-2:1200,crop=1080:1200:(iw-1080)/2:0,"
         "eq=contrast=1.18:saturation=1.28:brightness=-0.02,"
         "colorbalance=rs=-0.04:gs=-0.01:bs=0.06:rh=0.05:gh=0.02:bh=-0.03,"
-        "cas=0.55,vignette=PI/5[fg_out];"
-        f"[bg_out][fg_out]overlay=0:340[base];"
+        "cas=0.58,vignette=PI/5[fg_out];"
+        f"[bg_out][fg_out]overlay=0:330[base];"
         f"color=c=#FFE500:s=1080x12:r=30:d={dur:.2f}[bar];"
         f"[base][bar]overlay=x='-w+w*t/{dur:.2f}':y=1908:shortest=1,subtitles='{ass_escaped}'[v]"
     )
@@ -397,7 +423,7 @@ def render_ultimate_short(joined_path, ass_path, music_path):
             "-stream_loop", "-1", "-i", str(music_path),
             "-filter_complex", f"{vf};{af}",
             "-map", "[v]", "-map", "[a]",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "17",
             "-pix_fmt", "yuv420p", "-movflags", "+faststart",
             "-c:a", "aac", "-b:a", "192k",
             "-shortest", str(final_path),
@@ -408,7 +434,7 @@ def render_ultimate_short(joined_path, ass_path, music_path):
             "-i", str(joined_path),
             "-filter_complex", f"{vf};[0:a]loudnorm=I=-13.5:TP=-1.0:LRA=9[a]",
             "-map", "[v]", "-map", "[a]",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "17",
             "-pix_fmt", "yuv420p", "-movflags", "+faststart",
             "-c:a", "aac", "-b:a", "192k",
             str(final_path),
@@ -457,12 +483,33 @@ def upload_to_youtube(video_path, meta):
     return f"https://youtube.com/shorts/{resp['id']}"
 
 
-def notify_telegram(text):
+def notify_telegram(text, video_path=None):
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
     if not (token and chat_id):
+        print("Telegram secrets not set — skipping Telegram send.")
         return
     try:
+        if video_path and Path(video_path).exists():
+            vp = Path(video_path)
+            if vp.stat().st_size > 48 * 1024 * 1024:
+                small = WORK / "tg_video.mp4"
+                run([
+                    "ffmpeg", "-y", "-i", str(vp),
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
+                    "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
+                    str(small),
+                ])
+                vp = small
+            with open(vp, "rb") as vid:
+                r = requests.post(
+                    f"https://api.telegram.org/bot{token}/sendVideo",
+                    data={"chat_id": chat_id, "caption": text[:1000], "supports_streaming": "true"},
+                    files={"video": ("short.mp4", vid, "video/mp4")},
+                    timeout=180,
+                )
+                print("Telegram sendVideo status:", r.status_code)
+            return
         requests.post(
             f"https://api.telegram.org/bot{token}/sendMessage",
             json={"chat_id": chat_id, "text": text},
@@ -473,6 +520,9 @@ def notify_telegram(text):
 
 
 def main():
+    font_name = ensure_viral_font()
+    print(f"Font active: {font_name}")
+
     print(f"Searching HD clip for: {SEARCH_QUERY}")
     url = search_youtube_clip(SEARCH_QUERY)
     print("Picked URL:", url)
@@ -490,19 +540,23 @@ def main():
     joined_path = cut_with_motion_and_flash(video_path, meta.get("clips", []), total_dur)
     ass_path = generate_pro_ass_subtitles(
         joined_path,
+        font_name=font_name,
         hook_text=meta.get("hook_text", ""),
         top_badge=meta.get("top_badge", ""),
+        cta_text=meta.get("cta_text", "FOLLOW FOR MORE"),
     )
     final_path = render_ultimate_short(joined_path, ass_path, music_path)
     print("Final ULTRA short ready:", final_path)
 
     yt_link = upload_to_youtube(final_path, meta)
-    msg = f"ULTRA Edit Ready!\nTitle: {meta['title']}"
+    msg = (
+        f"VIRAL SHORT READY!\n"
+        f"Title: {meta['title']}\n"
+        f"Pinned Comment: {meta.get('pinned_comment', '')}\n"
+    )
     if yt_link:
-        msg += f"\nYouTube (Private): {yt_link}"
-    else:
-        msg += "\nDownload from GitHub Actions Artifacts."
-    notify_telegram(msg)
+        msg += f"YouTube (Private): {yt_link}"
+    notify_telegram(msg, video_path=final_path)
     print(msg)
 
 
